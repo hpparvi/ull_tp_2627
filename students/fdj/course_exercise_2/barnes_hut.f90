@@ -1,41 +1,40 @@
 module barnes_hut
-  use iso_fortran_env, only: real64
+  use particle
   implicit none
   private   
-  public :: dp, compute_accelerations
+  public :: compute_accelerations
 
-  integer, parameter :: dp = real64
   real(dp), parameter :: theta = 0.5_dp     ! opening angle
   real(dp), parameter :: eps = 0.01_dp      ! softening length
   integer, parameter :: max_depth = 50      ! limit for the tree depth
 
   ! A node of the octree: a cube in space.
   type :: node
-    real(dp) :: centre(3)                   ! centre of the cube
+    type(point3d) :: centre                 ! centre of the cube
     real(dp) :: size                        ! side length of the cube
     integer :: n_particles = 0              ! number of particles in the cube
     integer :: particle = 0                 ! the particle in a leaf (index)
     real(dp) :: mass = 0.0_dp               ! total mass of the particles
-    real(dp) :: com(3) = 0.0_dp             ! centre of mass of the particles
+    type(point3d) :: com = point3d(0.0_dp, 0.0_dp, 0.0_dp)  ! centre of mass
     type(node), pointer :: parent => null()
     type(node), pointer :: children(:,:,:) => null()   ! 2x2x2, or null in a leaf
-  end type node
+  end type node 
 
 contains
 
-  ! Computes the accelerations a of all the particles with masses m at
-  ! positions r. Builds the tree, walks it for each particle, and deletes it.
-  subroutine compute_accelerations(m, r, a)
-    real(dp), intent(in) :: m(:), r(:,:)
-    real(dp), intent(out) :: a(:,:)
+  ! Computes the accelerations a of all the particles part. Builds the tree,
+  ! walks it for each particle, and deletes it.
+  subroutine compute_accelerations(part, a)
+    type(particle3d), intent(in) :: part(:)
+    type(vector3d), intent(out) :: a(:)
     type(node), pointer :: root
     integer :: i
 
-    call build_tree(root, r)
-    call compute_masses(root, m, r)
-    do i = 1, size(m)
-      a(:,i) = 0.0_dp
-      call add_acceleration(root, i, r, a(:,i))
+    call build_tree(root, part)
+    call compute_masses(root, part)
+    do i = 1, size(part)
+      a(i) = vector3d(0.0_dp, 0.0_dp, 0.0_dp)
+      call add_acceleration(root, i, part, a(i))
     end do
     call delete_children(root)
     deallocate(root)
@@ -44,23 +43,25 @@ contains
 
   ! Creates a root node that contains all the particles, and inserts the
   ! particles into the tree one at a time.
-  subroutine build_tree(root, r)
+  subroutine build_tree(root, part)
     type(node), pointer, intent(out) :: root
-    real(dp), intent(in) :: r(:,:)
-    real(dp) :: lower(3), upper(3)
+    type(particle3d), intent(in) :: part(:)
+    type(point3d) :: lower, upper
+    type(vector3d) :: diagonal
     integer :: i
 
-    lower = minval(r, dim=2)
-    upper = maxval(r, dim=2)
+    lower = point3d(minval(part%p%a), minval(part%p%b), minval(part%p%c))
+    upper = point3d(maxval(part%p%a), maxval(part%p%b), maxval(part%p%c))
+    diagonal = upper - lower
 
     allocate(root)
-    root%centre = (lower + upper) / 2
+    root%centre = lower + diagonal / 2.0_dp
     ! Make the cube a little larger than needed, so that no particle lies
     ! exactly on its surface. The max() handles the case of one particle.
-    root%size = max(1.001_dp * maxval(upper - lower), tiny(1.0_dp))
+    root%size = max(1.001_dp * max(diagonal%x, diagonal%y, diagonal%z), tiny(1.0_dp))
 
-    do i = 1, size(r, 2)
-      call insert_particle(root, i, r, 0)
+    do i = 1, size(part)
+      call insert_particle(root, i, part, 0)
     end do
   end subroutine build_tree
 
@@ -71,10 +72,10 @@ contains
   !   The old particle moves to one of them, and the new particle is
   !   inserted into the child that contains it.
   ! - A node with children passes the particle on to the right child.
-  recursive subroutine insert_particle(nd, i, r, depth)
+  recursive subroutine insert_particle(nd, i, part, depth)
     type(node), target, intent(inout) :: nd
     integer, intent(in) :: i, depth
-    real(dp), intent(in) :: r(:,:)
+    type(particle3d), intent(in) :: part(:)
     integer :: k(3)
 
     if (nd%n_particles == 0) then
@@ -85,12 +86,12 @@ contains
         ! forever, so stop at a maximum depth.
         if (depth >= max_depth) error stop 'Two particles are too close to each other.'
         call subdivide(nd)
-        k = child_index(nd, r(:,nd%particle))
-        call insert_particle(nd%children(k(1), k(2), k(3)), nd%particle, r, depth + 1)
+        k = child_index(nd, part(nd%particle)%p)
+        call insert_particle(nd%children(k(1), k(2), k(3)), nd%particle, part, depth + 1)
         nd%particle = 0
       end if
-      k = child_index(nd, r(:,i))
-      call insert_particle(nd%children(k(1), k(2), k(3)), i, r, depth + 1)
+      k = child_index(nd, part(i)%p)
+      call insert_particle(nd%children(k(1), k(2), k(3)), i, part, depth + 1)
     end if
     nd%n_particles = nd%n_particles + 1
   end subroutine insert_particle
@@ -106,7 +107,8 @@ contains
       do iy = 1, 2
         do ix = 1, 2
           nd%children(ix, iy, iz)%size = nd%size / 2
-          nd%children(ix, iy, iz)%centre = nd%centre + ([ix, iy, iz] - 1.5_dp) * nd%size / 2
+          nd%children(ix, iy, iz)%centre = nd%centre + &
+            vector3d(ix - 1.5_dp, iy - 1.5_dp, iz - 1.5_dp) * nd%size / 2.0_dp
           nd%children(ix, iy, iz)%parent => nd
         end do
       end do
@@ -118,66 +120,71 @@ contains
   ! point x.
   pure function child_index(nd, x) result(k)
     type(node), intent(in) :: nd
-    real(dp), intent(in) :: x(3)
+    type(point3d), intent(in) :: x
     integer :: k(3)
-    k = merge(2, 1, x > nd%centre)
+
+    k(1) = merge(2, 1, x%a > nd%centre%a)
+    k(2) = merge(2, 1, x%b > nd%centre%b)
+    k(3) = merge(2, 1, x%c > nd%centre%c)
   end function child_index
 
 
   ! Computes the total mass and the centre of mass of every node, starting
   ! from the leaves.
-  recursive subroutine compute_masses(nd, m, r)
+  recursive subroutine compute_masses(nd, part)
     type(node), intent(inout) :: nd
-    real(dp), intent(in) :: m(:), r(:,:)
+    type(particle3d), intent(in) :: part(:)
     integer :: ix, iy, iz
 
     if (nd%n_particles == 0) return
 
     if (.not. associated(nd%children)) then
-      nd%mass = m(nd%particle)
-      nd%com = r(:,nd%particle)
+      nd%mass = part(nd%particle)%m
+      nd%com = part(nd%particle)%p
     else
       nd%mass = 0.0_dp
-      nd%com = 0.0_dp
       do iz = 1, 2
         do iy = 1, 2
           do ix = 1, 2
             associate (child => nd%children(ix, iy, iz))
-              call compute_masses(child, m, r)
-              nd%mass = nd%mass + child%mass
-              nd%com = nd%com + child%mass * child%com
+              call compute_masses(child, part)
+              ! Move the centre of mass towards the child. Children without
+              ! mass are skipped, as they would give 0/0.
+              if (child%mass > 0.0_dp) then
+                nd%mass = nd%mass + child%mass
+                nd%com = nd%com + (child%mass / nd%mass) * (child%com - nd%com)
+              end if
             end associate
           end do
         end do
       end do
-      nd%com = nd%com / nd%mass
     end if
   end subroutine compute_masses
 
 
   ! Adds the acceleration that the particles in node nd cause on particle
   ! i to acc.
-  recursive subroutine add_acceleration(nd, i, r, acc)
+  recursive subroutine add_acceleration(nd, i, part, acc)
     type(node), intent(in) :: nd
     integer, intent(in) :: i
-    real(dp), intent(in) :: r(:,:)
-    real(dp), intent(inout) :: acc(3)
+    type(particle3d), intent(in) :: part(:)
+    type(vector3d), intent(inout) :: acc
     integer :: ix, iy, iz
 
     if (nd%n_particles == 0) return
 
     if (.not. associated(nd%children)) then
       ! A leaf: one particle, which may be particle i itself
-      if (nd%particle /= i) acc = acc + point_mass_acceleration(nd%mass, nd%com - r(:,i))
-    else if (nd%size < theta * norm2(nd%com - r(:,i))) then
+      if (nd%particle /= i) acc = acc + point_mass_acceleration(nd%mass, nd%com - part(i)%p)
+    else if (nd%size < theta * dist(nd%com, part(i)%p)) then
       ! A node that is far enough away: treat it as a point mass
-      acc = acc + point_mass_acceleration(nd%mass, nd%com - r(:,i))
+      acc = acc + point_mass_acceleration(nd%mass, nd%com - part(i)%p)
     else
       ! A node that is too close: visit its children
       do iz = 1, 2
         do iy = 1, 2
           do ix = 1, 2
-            call add_acceleration(nd%children(ix, iy, iz), i, r, acc)
+            call add_acceleration(nd%children(ix, iy, iz), i, part, acc)
           end do
         end do
       end do
@@ -187,9 +194,11 @@ contains
 
   ! The softened acceleration caused by a point mass at relative position d.
   pure function point_mass_acceleration(mass, d) result(acc)
-    real(dp), intent(in) :: mass, d(3)
-    real(dp) :: acc(3)
-    acc = mass * d / (sum(d**2) + eps**2)**1.5_dp
+    real(dp), intent(in) :: mass
+    type(vector3d), intent(in) :: d
+    type(vector3d) :: acc
+
+    acc = mass * d / (d%x**2 + d%y**2 + d%z**2 + eps**2)**1.5_dp
   end function point_mass_acceleration
 
 

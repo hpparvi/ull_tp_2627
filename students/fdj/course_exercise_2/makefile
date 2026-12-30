@@ -3,16 +3,15 @@ FCFLAGS = -Wall -O2
 
 all: ex2
 
-# Enlazado: une los .o en el ejecutable
-ex2: barnes_hut.o ex2.o
+ex2: geometry.o particle.o barnes_hut.o ex2.o
 	$(FC) $(FCFLAGS) -o $@ $^
 
-# Compilación: cualquier .o a partir de su .f90
 %.o: %.f90
 	$(FC) $(FCFLAGS) -c $<
 
-# Dependencias entre módulos
-ex2.o: barnes_hut.o
+particle.o: geometry.o
+barnes_hut.o: particle.o
+ex2.o: particle.o barnes_hut.o
 
 .PHONY: all clean
 clean:
