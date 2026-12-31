@@ -38,6 +38,9 @@ program ex2_mpi
   real(dp) :: dt, dt_out, t_end, t
   type(particle3d), allocatable :: part(:)   ! all the particles
   type(vector3d), allocatable :: a(:)        ! their accelerations
+  
+  ! For time control
+  real(dp) :: t0, t1 
 
   ! For MPI
   integer :: rank, n_ranks, k
@@ -105,6 +108,8 @@ program ex2_mpi
        (part(i)%p%a, part(i)%p%b, part(i)%p%c, i = 1, n)
   end if
 
+  call mpi_barrier(MPI_COMM_WORLD)
+  t0 = mpi_wtime()
   call compute_accelerations(part, i1, i2, a)
 
   do step = 1, n_steps
@@ -135,7 +140,13 @@ program ex2_mpi
     end if
   end do
 
-  if (rank == 0) close(u_out)
+  call mpi_barrier(MPI_COMM_WORLD)
+  t1 = mpi_wtime()
+  
+  if (rank == 0) then 
+    write(error_unit, '(a, f0.3, a)') 'Time: ', t1 - t0, ' s'
+    close(u_out)
+  end if
 
   deallocate(part, a, counts, displs, r_block, r_all)
   call mpi_finalize()

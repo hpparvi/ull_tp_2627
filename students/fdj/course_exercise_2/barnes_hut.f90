@@ -22,17 +22,19 @@ module barnes_hut
 
 contains
 
-  ! Computes the accelerations a of all the particles part. Builds the tree,
-  ! walks it for each particle, and deletes it.
-  subroutine compute_accelerations(part, a)
+  ! Computes the accelerations a of the particles from i1 to i2. The tree
+  ! contains all the particles in part, but it is walked only for the ones
+  ! in this range. The other elements of a are not changed.
+  subroutine compute_accelerations(part, i1, i2, a)
     type(particle3d), intent(in) :: part(:)
-    type(vector3d), intent(out) :: a(:)
+    integer, intent(in) :: i1, i2
+    type(vector3d), intent(inout) :: a(:)
     type(node), pointer :: root
     integer :: i
 
     call build_tree(root, part)
     call compute_masses(root, part)
-    do i = 1, size(part)
+    do i = i1, i2
       a(i) = vector3d(0.0_dp, 0.0_dp, 0.0_dp)
       call add_acceleration(root, i, part, a(i))
     end do
