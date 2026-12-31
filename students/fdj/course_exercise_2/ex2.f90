@@ -1,8 +1,7 @@
-! Serial Barnes-Hut N-body simulation: the starting code for course
-! exercise 2.
+! Serial Barnes-Hut N-body simulation (course exercise 2).
 !
-! Reads the simulation setup from standard input, in the same format as
-! the leapfrog.f90 code of exercise 1:
+! Reads the simulation setup from the file given as the first command-line
+! argument:
 !
 !   dt                  time step
 !   dt_out              time between outputs
@@ -10,11 +9,16 @@
 !   n                   number of particles
 !   m x y z vx vy vz    mass, position, and velocity (one line per particle)
 !
-! and prints the positions of all the particles every dt_out. The units
-! are chosen so that the gravitational constant G = 1.
+! and writes the positions of all the particles to output.dat every dt_out.
+! Each line has the form
 !
-!   gfortran -O2 -o barnes_hut barnes_hut.f90
-!   ./barnes_hut < input.dat
+!   t  p1a p1b p1c  p2a p2b p2c  ...  pna pnb pnc
+!
+! and the first line is the initial state (t = 0). The units are chosen so
+! that the gravitational constant G = 1.
+!
+!   make
+!   ./ex2 input.dat
 !
 ! The particles move with the leapfrog (kick-drift-kick) integrator, as in
 ! exercise 1, but the accelerations are approximated with an octree
@@ -44,13 +48,14 @@ program ex2
   implicit none
   
   ! For reading and writting
-  integer :: u_in, ios              ! file unit and I/O status
+  integer :: u_in, u_out, ios              ! file unit and I/O status
   character(len=256) :: fname       ! name of the input file
   character(len=200) :: msg         ! error message
+  character(len=*), parameter :: fmt_row = '(*(es15.7e2,1x))'
   ! ························
 
   integer :: i, n, step, n_steps, out_every
-  real(dp) :: dt, dt_out, t_end
+  real(dp) :: dt, dt_out, t_end, t
   type(particle3d), allocatable :: part(:)   ! the particles
   type(vector3d), allocatable :: a(:)        ! their accelerations
 
@@ -60,6 +65,7 @@ program ex2
   end if
   call get_command_argument(1, fname)
 
+  ! Open input file:
   open(newunit=u_in, file=trim(fname), status='old', action='read', iostat=ios, iomsg=msg)
   if (ios /= 0) then
     write(error_unit, '(a)') trim(fname) // ': ' // trim(msg)
@@ -81,20 +87,32 @@ program ex2
   n_steps = nint(t_end / dt)
   out_every = max(1, nint(dt_out / dt))
 
+  ! Open output file:
+  open(newunit=u_out, file='output.dat', status='replace', action='write', iostat=ios, iomsg=msg)
+  if (ios /= 0) then
+    write(error_unit, '(a)') 'output.dat: '// trim(msg)
+    stop 1
+  end if
+
+  write(u_out, fmt_row) 0.0_dp, &
+     (part(i)%p%a, part(i)%p%b, part(i)%p%c, i = 1, n)
+
   call compute_accelerations(part, a)
 
   do step = 1, n_steps
     part%v = part%v + (a * (dt/2.0_dp))      ! half kick
-    part%p = part%p + (part%v * dt)     ! drift
+    part%p = part%p + (part%v * dt)          ! drift
     call compute_accelerations(part, a)
     part%v = part%v + (a * (dt/2.0_dp))      ! half kick
 
     if (mod(step, out_every) == 0) then
-      do i = 1, n
-        print *, part(i)%p
-      end do
+      t = step * dt
+      write(u_out, fmt_row) t, &
+         (part(i)%p%a, part(i)%p%b, part(i)%p%c, i = 1, n)
     end if
   end do
+
+  close(u_out)
 
   deallocate(part, a)
 end program ex2
