@@ -38,24 +38,45 @@
 ! The accelerations are softened, a = m r / (|r|^2 + eps^2)^(3/2), so that
 ! close encounters between two particles do not give huge accelerations.
 program ex2
+  use iso_fortran_env, only: error_unit
   use particle
   use barnes_hut
   implicit none
+  
+  ! For reading and writting
+  integer :: u_in, ios              ! file unit and I/O status
+  character(len=256) :: fname       ! name of the input file
+  character(len=200) :: msg         ! error message
+  ! ························
 
   integer :: i, n, step, n_steps, out_every
   real(dp) :: dt, dt_out, t_end
   type(particle3d), allocatable :: part(:)   ! the particles
   type(vector3d), allocatable :: a(:)        ! their accelerations
 
-  read *, dt
-  read *, dt_out
-  read *, t_end
-  read *, n
+  if (command_argument_count() < 1) then
+    write(error_unit, '(a)') 'Usage: ./ex2 <input_file.dat>'
+    stop 1
+  end if
+  call get_command_argument(1, fname)
+
+  open(newunit=u_in, file=trim(fname), status='old', action='read', iostat=ios, iomsg=msg)
+  if (ios /= 0) then
+    write(error_unit, '(a)') trim(fname) // ': ' // trim(msg)
+    stop 1
+  end if
+
+  read(u_in, *) dt
+  read(u_in, *) dt_out
+  read(u_in, *) t_end
+  read(u_in, *) n
 
   allocate(part(n), a(n))
   do i = 1, n
-    read *, part(i)%m, part(i)%p, part(i)%v
+    read(u_in, *) part(i)%m, part(i)%p, part(i)%v
   end do
+  
+  close(u_in)
 
   n_steps = nint(t_end / dt)
   out_every = max(1, nint(dt_out / dt))
