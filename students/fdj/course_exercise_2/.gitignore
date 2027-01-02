@@ -1,0 +1,15 @@
+# build
+/build/
+*.o
+*.mod
+
+# executables
+/ex2
+/ex2_mpi
+/random_sphere
+*.out
+
+# generated data
+/inputs/
+/outputs/
+*.dat
