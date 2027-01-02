@@ -152,16 +152,77 @@ The tests used 1000 particles (seed 42), 100 steps, and 10 outputs.
 Each run has 10 steps, with `dt_out = t_end` and seed 42. The times are the
 median of 3 runs, and do not include reading the input.
 
-Computer: TODO (processor, number of cores and threads).
+Computer: AMD Ryzen 5 5600H, 6 cores and 12 threads.
 
 ### Direct sum and Barnes-Hut
 
-TODO: table of timings.md
+Serial Barnes-Hut program against the exercise 1 program with one thread:
 
-TODO: for which N is Barnes-Hut faster? How do the times grow with N?
+|   N   | Exercise 1 (s) | Barnes-Hut (s) | Ratio |
+|-------|----------------|----------------|-------|
+| 1000  |     0.129      |      0.116     | 1.11  |
+| 2000  |     0.521      |      0.299     | 1.74  |
+| 5000  |     3.226      |      0.996     | 3.24  |
+| 10000 |     12.901     |      2.322     | 5.56  |
+
+- Barnes-Hut is already faster for N = 1000, the smallest N tested, but only by
+  11 %. For N = 10 000, it is 5.6 times faster.
+- From N = 5000 to 10 000, the time of the direct sum is multiplied by 4.0, as
+  expected for N^2. The time of Barnes-Hut is multiplied by 2.3, close to the
+  2.2 expected for N log N.
 
 ### MPI
 
-TODO: tables of timings.md
-
 The speed-up is S(p) = T(1) / T(p), and the efficiency is S(p) / p.
+
+N = 10 000:
+
+| Ranks | Time (s) | Speed-up | Efficiency |
+|-------|----------|----------|------------|
+|   1   |   2.394  |   1.00   |    100 %   |
+|   2   |   1.364  |   1.76   |     88 %   |
+|   4   |   0.837  |   2.86   |     72 %   |
+|   8   |   0.708  |   3.38   |     42 %   |
+
+N = 100 000:
+
+| Ranks | Time (s) | Speed-up | Efficiency |
+|-------|----------|----------|------------|
+|   1   |   46.110 |   1.00   |    100 %   |
+|   2   |   25.088 |   1.84   |     92 %   |
+|   4   |   14.850 |   3.11   |     78 %   |
+|   8   |   12.413 |   3.71   |     46 %   |
+
+To see how much of the loss comes from the computer and not from the program,
+several independent copies of the serial program were run at the same time. They
+do not communicate, so on an ideal computer they would all take the same time:
+
+```bash
+mpirun --oversubscribe -np 8 ./ex2 inputs/input_10000.dat
+```
+
+| Copies | Slowest copy (s) | Slowdown |
+|--------|------------------|----------|
+|   1    |       2.379      |   1.00   |
+|   2    |       2.428      |   1.02   |
+|   4    |       2.700      |   1.13   |
+|   8    |       4.012      |   1.69   |
+
+The speed-ups are smaller than the number of ranks for these reasons:
+
+- **Hardware.** This is the main reason with 8 ranks: there are only 6 cores, so
+  some ranks share one. In the test, four of the eight copies took 4.0 s and the
+  other four 3.3 s, as expected if two cores run two copies each. With 4 copies,
+  each one has its own core, but they are still 13 % slower. Possible reasons are
+  a lower clock frequency and the shared cache and memory.
+- **The tree is not distributed.** Every rank builds and deletes the whole tree,
+  and only the walk is divided. By Amdahl's law, this limits the speed-up, but it
+  is a small part: about 2 % of the serial run time (measured on a different
+  computer), which alone would allow a speed-up of 7.0 with 8 ranks.
+- **Communication and waiting.** In every step, the positions are copied and
+  exchanged, and all the ranks wait for the slowest one. These costs were not
+  measured separately.
+
+The efficiency is higher for N = 100 000 than for N = 10 000, because the walk of
+the tree, which is divided between the ranks, grows faster than the exchange of
+the positions.
